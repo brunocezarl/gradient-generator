@@ -166,6 +166,34 @@ describe("undo/redo with coalescing", () => {
 })
 
 describe("importSettings", () => {
+  it("is undoable: a link must not destroy the composition it replaces", () => {
+    useGradientStore.getState().addLayer()
+    useGradientStore.setState({ multiLayerMode: true, noiseScale: 4.2 })
+    const { layers } = useGradientStore.getState()
+    useGradientStore.setState({ past: [], future: [] })
+
+    useGradientStore.getState().importSettings({
+      speed: 1,
+      complexity: 3,
+      noiseScale: 1.5,
+      colorScheme: "neon",
+      isCustomMode: false,
+      multiLayerMode: true,
+      layers: [{ ...layers[0], noiseScale: 1 }],
+    })
+    expect(useGradientStore.getState().noiseScale).toBe(1.5)
+
+    useGradientStore.getState().undo()
+    expect(useGradientStore.getState().noiseScale).toBe(4.2)
+    expect(useGradientStore.getState().multiLayerMode).toBe(true)
+    expect(useGradientStore.getState().layers).toEqual(layers)
+  })
+
+  it("leaves history alone when the link is invalid", () => {
+    useGradientStore.getState().importSettings({ speed: "fast" } as never)
+    expect(useGradientStore.getState().past).toHaveLength(0)
+  })
+
   it("applies valid settings with clamping", () => {
     useGradientStore.getState().importSettings({
       speed: 99,
@@ -566,10 +594,47 @@ describe("layers", () => {
   })
 
   it("addLayer makes the new layer active", () => {
+    const existing = useGradientStore.getState().layers[0].id
     useGradientStore.getState().addLayer()
     const state = useGradientStore.getState()
     expect(state.layers).toHaveLength(2)
-    expect(state.activeLayerId).toBe(state.layers[1].id)
+    expect(state.activeLayerId).not.toBe(existing)
+    expect(state.layers.map((l) => l.id)).toContain(state.activeLayerId)
+  })
+
+  it("addLayer places a see-through layer right above the active one, in its palette", () => {
+    const store = useGradientStore.getState()
+    const base = store.layers[0]
+    useGradientStore.setState({
+      layers: [
+        { ...base, id: "top" },
+        {
+          ...base,
+          id: "mid",
+          isCustomMode: true,
+          customStops: customStops(),
+          blendMode: "screen",
+          visible: false,
+          noiseScale: 3,
+        },
+        { ...base, id: "bottom" },
+      ],
+      activeLayerId: "mid",
+    })
+
+    useGradientStore.getState().addLayer()
+
+    const { layers, activeLayerId } = useGradientStore.getState()
+    expect(layers.map((l) => l.id)).toEqual(["top", activeLayerId, "mid", "bottom"])
+    expect(layers[1]).toMatchObject({
+      customStops: customStops(),
+      noiseScale: 3,
+      opacity: 0.5,
+      blendMode: "normal",
+      visible: true,
+    })
+    // A copy: editing one palette must not reach the other
+    expect(layers[1].customStops).not.toBe(layers[2].customStops)
   })
 
   it("removing the active layer moves the selection to a remaining layer", () => {
@@ -624,6 +689,95 @@ describe("layers", () => {
     useGradientStore.getState().moveLayer("fake_id", "up")
 
     expect(useGradientStore.getState().layers.map((l) => l.id)).toEqual(ids)
+  })
+})
+
+// ─── The look follows the layer switch ───────────────────────────────────────
+
+const customStops = () => [
+  { color: [0, 0.6, 0.3] as [number, number, number], position: 0 },
+  { color: [1, 0.9, 0.2] as [number, number, number], position: 1 },
+]
+
+describe("switching multi-layer mode", () => {
+  const look = {
+    isCustomMode: true,
+    noiseScale: 2.5,
+    flowIntensity: 0.6,
+    thresholdMin: 0.2,
+    thresholdMax: 0.5,
+    seed: [12, 5] as [number, number],
+  }
+
+  it("carries the current gradient into the only layer", () => {
+    useGradientStore.setState({ ...look, customStops: customStops() })
+    const [layer] = useGradientStore.getState().layers
+    useGradientStore.setState({
+      layers: [{ ...layer, opacity: 0.4, blendMode: "multiply", visible: false }],
+    })
+
+    useGradientStore.getState().setMultiLayerMode(true)
+
+    expect(useGradientStore.getState().layers).toEqual([
+      {
+        ...look,
+        id: layer.id,
+        colorScheme: "redBlue",
+        customStops: customStops(),
+        opacity: 1,
+        blendMode: "normal",
+        visible: true,
+      },
+    ])
+  })
+
+  it("brings the layer's edits back when it is turned off", () => {
+    useGradientStore.getState().setMultiLayerMode(true)
+    const { activeLayerId, layers } = useGradientStore.getState()
+    useGradientStore
+      .getState()
+      .updateLayer(activeLayerId || layers[0].id, { ...look, customStops: customStops() })
+
+    useGradientStore.getState().setMultiLayerMode(false)
+
+    expect(useGradientStore.getState()).toMatchObject({
+      ...look,
+      customStops: customStops(),
+      multiLayerMode: false,
+    })
+  })
+
+  it("keeps the scene's look when the layer comes from a version that never copied it", () => {
+    // Layers used to be born red and blue, with the gradient left behind
+    useGradientStore.setState({ ...look, customStops: customStops(), multiLayerMode: true })
+    expect(useGradientStore.getState().layers[0].customStops).toBeUndefined()
+
+    useGradientStore.getState().setMultiLayerMode(false)
+
+    expect(useGradientStore.getState()).toMatchObject({ ...look, customStops: customStops() })
+  })
+
+  it("leaves a stack of two or more layers alone, both ways", () => {
+    useGradientStore.getState().addLayer()
+    useGradientStore.setState({ ...look, customStops: customStops() })
+    const { layers } = useGradientStore.getState()
+
+    useGradientStore.getState().setMultiLayerMode(true)
+    expect(useGradientStore.getState().layers).toBe(layers)
+
+    useGradientStore.getState().setMultiLayerMode(false)
+    expect(useGradientStore.getState()).toMatchObject(look)
+  })
+
+  it("undoes the switch as one step", () => {
+    const before = useGradientStore.getState().layers
+    useGradientStore.setState({ ...look, customStops: customStops() })
+    useGradientStore.getState().setMultiLayerMode(true)
+    expect(useGradientStore.getState().past).toHaveLength(1)
+
+    useGradientStore.getState().undo()
+    expect(useGradientStore.getState().multiLayerMode).toBe(false)
+    expect(useGradientStore.getState().layers).toEqual(before)
   })
 })
 
@@ -702,19 +856,19 @@ describe("layer undo/redo", () => {
 
   it("keeps the active layer when it survives the undo", () => {
     useGradientStore.getState().addLayer()
-    const secondId = useGradientStore.getState().layers[1].id
+    const { activeLayerId } = useGradientStore.getState()
     advance(2000)
-    useGradientStore.getState().updateLayer(secondId, { noiseScale: 4 })
+    useGradientStore.getState().updateLayer(activeLayerId, { noiseScale: 4 })
 
     useGradientStore.getState().undo()
-    expect(useGradientStore.getState().activeLayerId).toBe(secondId)
+    expect(useGradientStore.getState().activeLayerId).toBe(activeLayerId)
   })
 
   it("new layers are born with their own seed, so shapes do not repeat", () => {
     useGradientStore.getState().addLayer()
-    const [first, second] = useGradientStore.getState().layers
-    expect(first.seed).toEqual([0, 0])
-    expect(second.seed).not.toEqual(first.seed)
+    const [added, original] = useGradientStore.getState().layers
+    expect(original.seed).toEqual([0, 0])
+    expect(added.seed).not.toEqual(original.seed)
   })
 })
 
