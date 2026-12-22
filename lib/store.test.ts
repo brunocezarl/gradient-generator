@@ -757,6 +757,40 @@ describe("switching multi-layer mode", () => {
     expect(useGradientStore.getState()).toMatchObject({ ...look, customStops: customStops() })
   })
 
+  it("recognizes an untouched layer from before the noise scale default changed", () => {
+    const [layer] = useGradientStore.getState().layers
+    useGradientStore.setState({
+      ...look,
+      customStops: customStops(),
+      multiLayerMode: true,
+      layers: [{ ...layer, noiseScale: 2 }],
+    })
+
+    useGradientStore.getState().setMultiLayerMode(false)
+
+    expect(useGradientStore.getState()).toMatchObject({ ...look, customStops: customStops() })
+  })
+
+  it.each([
+    ["shape", { noiseScale: 3.4 }],
+    ["seed", { seed: [7, 8] as [number, number] }],
+    ["palette", { colorScheme: "neon" }],
+  ])("brings back an edited %s from an earlier version's layer", (_name, edit) => {
+    useGradientStore.setState({ ...look, customStops: customStops(), multiLayerMode: true })
+    const [layer] = useGradientStore.getState().layers
+    useGradientStore.getState().updateLayer(layer.id, edit)
+
+    useGradientStore.getState().setMultiLayerMode(false)
+
+    const state = useGradientStore.getState()
+    expect(state).toMatchObject({ colorScheme: "redBlue", isCustomMode: false, ...edit })
+    // What was on screen wins, but the custom palette is still there to return to
+    expect(state.customStops).toEqual(customStops())
+
+    useGradientStore.getState().undo()
+    expect(useGradientStore.getState().multiLayerMode).toBe(true)
+  })
+
   it("leaves a stack of two or more layers alone, both ways", () => {
     useGradientStore.getState().addLayer()
     useGradientStore.setState({ ...look, customStops: customStops() })

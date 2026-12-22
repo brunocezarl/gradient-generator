@@ -9,6 +9,7 @@ import {
   createDefaultLayer,
   generateLayerId,
   generateSeed,
+  hasDefaultLook,
 } from "@/lib/layer-utils"
 import { colorBlendSpaces, type ColorBlendSpace } from "@/lib/color"
 import { defaultArtboardId, getArtboard } from "@/lib/artboards"
@@ -1297,10 +1298,11 @@ export const useGradientStore = create<GradientStore>()(
         get().pushHistory()
         set((state) => {
           const [layer] = state.layers
-          // A layer without stops of its own predates this rule: it was never
-          // given the scene's look, so it must not overwrite it on the way out
-          const neverSynced = !value && !layer.customStops
-          if (state.layers.length !== 1 || neverSynced) return { multiLayerMode: value }
+          // Earlier versions turned the mode on with a default layer and left the
+          // gradient behind. Until that layer is edited, the scene still holds
+          // the only work there is, and must not be overwritten on the way out.
+          const nothingToBringBack = !value && hasDefaultLook(layer)
+          if (state.layers.length !== 1 || nothingToBringBack) return { multiLayerMode: value }
           return value
             ? {
                 multiLayerMode: true,
