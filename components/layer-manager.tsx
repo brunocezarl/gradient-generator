@@ -5,11 +5,10 @@ import { Switch } from "@/components/ui/switch"
 import { Slider } from "@/components/ui/slider"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Layers, Plus, Trash2, Eye, EyeOff, GripVertical, Waves } from "lucide-react"
+import { Layers, Plus, Trash2, Eye, EyeOff, GripVertical } from "lucide-react"
 import { useShallow } from "zustand/react/shallow"
-import { useGradientStore } from "@/lib/store"
-import { blendModes, generateSeed } from "@/lib/layer-utils"
-import { StopDots } from "@/components/gradient-swatch"
+import { getActiveLayer, useGradientStore } from "@/lib/store"
+import { blendModes } from "@/lib/layer-utils"
 import { TooltipHelp } from "@/components/tooltip-help"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
@@ -133,7 +132,6 @@ export function LayerManager() {
     removeLayer,
     updateLayer,
     reorderLayers,
-    colorSchemes,
   } = useGradientStore(
     useShallow((state) => ({
       multiLayerMode: state.multiLayerMode,
@@ -145,7 +143,6 @@ export function LayerManager() {
       removeLayer: state.removeLayer,
       updateLayer: state.updateLayer,
       reorderLayers: state.reorderLayers,
-      colorSchemes: state.colorSchemes,
     }))
   )
 
@@ -176,7 +173,7 @@ export function LayerManager() {
     )
   }
 
-  const activeLayer = layers.find((layer) => layer.id === activeLayerId) || layers[0]
+  const activeLayer = getActiveLayer({ multiLayerMode, layers, activeLayerId })
 
   return (
     <div>
@@ -222,7 +219,7 @@ export function LayerManager() {
                       key={layer.id}
                       layer={layer}
                       index={index}
-                      isActive={layer.id === activeLayerId}
+                      isActive={layer.id === activeLayer?.id}
                       onSelect={() => setActiveLayer(layer.id)}
                       onToggleVisibility={() =>
                         updateLayer(layer.id, { visible: !layer.visible })
@@ -240,7 +237,9 @@ export function LayerManager() {
         {/* Active layer settings */}
         {activeLayer && (
           <div className="space-y-3">
-            <h4 className="text-sm font-medium text-white">Layer Settings</h4>
+            <h4 className="text-sm font-medium text-white">
+              Layer {layers.indexOf(activeLayer) + 1} in the stack
+            </h4>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -253,6 +252,7 @@ export function LayerManager() {
                 min={0}
                 max={1}
                 step={0.01}
+                thumbLabel="Layer opacity"
                 onValueChange={(value) => updateLayer(activeLayer.id, { opacity: value[0] })}
               />
             </div>
@@ -274,72 +274,6 @@ export function LayerManager() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-white">Color Scheme</Label>
-              <Select
-                value={activeLayer.colorScheme}
-                onValueChange={(value) =>
-                  updateLayer(activeLayer.id, { colorScheme: value, isCustomMode: false })
-                }
-              >
-                <SelectTrigger className="bg-neutral-900 border-neutral-700 text-white">
-                  <SelectValue placeholder="Pick a color scheme" />
-                </SelectTrigger>
-                <SelectContent className="bg-neutral-900 border-neutral-700 text-white max-h-60">
-                  {Object.entries(colorSchemes).map(([key, scheme]) => (
-                    <SelectItem key={key} value={key}>
-                      <div className="flex items-center">
-                        <StopDots stops={scheme.stops} />
-                        {scheme.name || key}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-white">
-                  Noise Scale: {activeLayer.noiseScale.toFixed(1)}
-                </Label>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-2 text-xs text-neutral-400 hover:text-white"
-                  onClick={() => updateLayer(activeLayer.id, { seed: generateSeed() })}
-                  title="Roll another shape for this layer"
-                >
-                  <Waves className="h-3.5 w-3.5 mr-1" />
-                  Shape
-                </Button>
-              </div>
-              <Slider
-                value={[activeLayer.noiseScale]}
-                min={0.5}
-                max={5.0}
-                step={0.1}
-                onValueChange={(value) => updateLayer(activeLayer.id, { noiseScale: value[0] })}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-white">
-                  Flow Intensity: {activeLayer.flowIntensity.toFixed(2)}
-                </Label>
-              </div>
-              <Slider
-                value={[activeLayer.flowIntensity]}
-                min={0.1}
-                max={1.0}
-                step={0.01}
-                onValueChange={(value) =>
-                  updateLayer(activeLayer.id, { flowIntensity: value[0] })
-                }
-              />
             </div>
           </div>
         )}

@@ -4,30 +4,14 @@ import { Fragment, useCallback, useEffect, useMemo } from "react"
 import { Canvas, createPortal, useFrame, useThree } from "@react-three/fiber"
 import * as THREE from "three"
 import { useShallow } from "zustand/react/shallow"
-import { useGradientStore } from "@/lib/store"
-import type { GradientLayer } from "@/lib/layer-utils"
-import type { ColorStop } from "@/lib/color-stops"
+import { resolveLayerStops, useGradientStore, type GradientStore } from "@/lib/store"
+import { paintOrder, type GradientLayer } from "@/lib/layer-utils"
 import { OrganicGradientShader } from "@/components/organic-gradient-shader"
 import { useDeviceOptimizations } from "@/hooks/use-device-optimizations"
 import { CaptureHelper } from "@/components/capture-helper"
 import { registerFrameRenderer } from "@/lib/capture"
 import { PostChain } from "@/lib/post-chain"
-import {
-  blendModeToShaderIndex,
-  compositeFragmentShader,
-  compositeVertexShader,
-} from "@/lib/shaders/composite"
-
-function createRenderTarget() {
-  return new THREE.WebGLRenderTarget(1, 1, {
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    format: THREE.RGBAFormat,
-    type: THREE.UnsignedByteType,
-    depthBuffer: false,
-    stencilBuffer: false,
-  })
-}
+import { LayerCompositor } from "@/lib/layer-compositor"
 
 // Compositing N layers in a single WebGL context.
 //
@@ -62,17 +46,13 @@ function LayeredComposition({
     asciiRampContrast: number
     seed: [number, number]
   }
-  colorSchemes: Record<string, { stops: ColorStop[] }>
+  colorSchemes: GradientStore["colorSchemes"]
 }) {
   const gl = useThree((state) => state.gl)
   const camera = useThree((state) => state.camera)
   const invalidate = useThree((state) => state.invalidate)
 
-  // Draw order: bottom to top. layers[0] is the topmost layer in the UI.
-  const visibleLayers = useMemo(
-    () => [...layers].reverse().filter((layer) => layer.visible),
-    [layers]
-  )
+  const visibleLayers = useMemo(() => paintOrder(layers), [layers])
 
   // One scene per layer, fed through a portal — so each layer stays the same
   // shader component the single-layer mode uses.
@@ -102,36 +82,8 @@ function LayeredComposition({
     }
   }, [layers, sceneByLayer])
 
-  const targets = useMemo(
-    () => ({
-      layer: createRenderTarget(),
-      accumulation: createRenderTarget(),
-      swap: createRenderTarget(),
-    }),
-    []
-  )
-
-  const composite = useMemo(() => {
-    const material = new THREE.ShaderMaterial({
-      vertexShader: compositeVertexShader,
-      fragmentShader: compositeFragmentShader,
-      uniforms: {
-        uBase: { value: null },
-        uLayer: { value: null },
-        uOpacity: { value: 1 },
-        uBlendMode: { value: 0 },
-      },
-      depthTest: false,
-      depthWrite: false,
-    })
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material)
-    mesh.frustumCulled = false
-    const scene = new THREE.Scene()
-    scene.add(mesh)
-    // The compositing vertex shader writes gl_Position straight from `position`,
-    // so any camera works
-    return { scene, material, camera: new THREE.Camera() }
-  }, [])
+  const compositor = useMemo(() => new LayerCompositor(), [])
+  useEffect(() => () => compositor.dispose(), [compositor])
 
   // Built only while the effect is on, and torn down when it goes off: a
   // composition with no effect should not hold a pyramid of render targets
@@ -139,106 +91,31 @@ function LayeredComposition({
   const chain = useMemo(() => (effectOn ? new PostChain(gl) : null), [effectOn, gl])
   useEffect(() => () => chain?.dispose(), [chain])
 
-  useEffect(
-    () => () => {
-      targets.layer.dispose()
-      targets.accumulation.dispose()
-      targets.swap.dispose()
-      composite.material.dispose()
-    },
-    [targets, composite]
-  )
-
   const renderComposition = useCallback(() => {
-    if (layerScenes.length === 0) {
-      const previousTarget = gl.getRenderTarget()
-      const previousColor = gl.getClearColor(new THREE.Color())
-      const previousAlpha = gl.getClearAlpha()
-      gl.setRenderTarget(null)
-      gl.setClearColor(0x000000, 1)
-      gl.clear(true, false, false)
-      gl.setClearColor(previousColor, previousAlpha)
-      gl.setRenderTarget(previousTarget)
-      return
-    }
-    const size = gl.getDrawingBufferSize(new THREE.Vector2())
-    const width = Math.max(1, Math.floor(size.x))
-    const height = Math.max(1, Math.floor(size.y))
-
-    // Follows the drawing buffer size, including when the export resizes it to
-    // the final resolution
-    for (const target of [targets.layer, targets.accumulation, targets.swap]) {
-      if (target.width !== width || target.height !== height) {
-        target.setSize(width, height)
+    compositor.render(
+      gl,
+      camera,
+      visibleLayers.map((layer, index) => ({
+        opacity: layer.opacity,
+        blendMode: layer.blendMode,
+        draw: () => gl.render(layerScenes[index], camera),
+      })),
+      chain && {
+        chain,
+        params: {
+          effect: globals.effect as "bloom" | "ascii",
+          threshold: globals.bloomThreshold,
+          intensity: globals.bloomIntensity,
+          radius: globals.bloomRadius,
+          columns: globals.asciiColumns,
+          background: globals.asciiBackground,
+          rampContrast: globals.asciiRampContrast,
+          grainScale: globals.grainScale,
+          seed: globals.seed,
+        },
       }
-    }
-
-    const previousTarget = gl.getRenderTarget()
-    const previousClear = gl.getClearColor(new THREE.Color())
-    const previousClearAlpha = gl.getClearAlpha()
-
-    // Black backdrop: layers blend against it, exactly as they did against the
-    // page background in the previous mode
-    gl.setClearColor(0x000000, 1)
-    gl.setRenderTarget(targets.accumulation)
-    gl.clear(true, false, false)
-
-    let accumulation = targets.accumulation
-    let swap = targets.swap
-
-    visibleLayers.forEach((layer, index) => {
-      gl.setRenderTarget(targets.layer)
-      gl.clear(true, false, false)
-      gl.render(layerScenes[index], camera)
-
-      composite.material.uniforms.uBase.value = accumulation.texture
-      composite.material.uniforms.uLayer.value = targets.layer.texture
-      composite.material.uniforms.uOpacity.value = layer.opacity
-      composite.material.uniforms.uBlendMode.value = blendModeToShaderIndex(layer.blendMode)
-
-      gl.setRenderTarget(swap)
-      gl.render(composite.scene, composite.camera)
-      ;[accumulation, swap] = [swap, accumulation]
-    })
-
-    // Result to the screen — or into the effect chain, when there is one
-    composite.material.uniforms.uBase.value = accumulation.texture
-    composite.material.uniforms.uLayer.value = accumulation.texture
-    composite.material.uniforms.uOpacity.value = 1
-    composite.material.uniforms.uBlendMode.value = 0
-    // Sized before the composition is drawn into it, not after: `apply` would
-    // otherwise resize the target out from under the image it is about to read
-    chain?.prepare(gl)
-    gl.setRenderTarget(chain ? chain.sceneRenderTarget : null)
-    gl.render(composite.scene, composite.camera)
-
-    if (chain) {
-      // The composition arrives encoded, not as linear light, and that is on
-      // purpose: the blend modes are the Compositing and Blending Level 1
-      // formulas, which are defined on encoded values — blending in linear would
-      // silently change what every existing "multiply" looks like. The chain
-      // decodes it to sum the halo. The cost is that a layered composition has
-      // no headroom above 1.0 for bloom to feed on, since the compositor clamped
-      // it; grain is likewise already baked into each layer, so the resolve pass
-      // must not add a second helping.
-      chain.apply(gl, camera, {
-        effect: globals.effect as "bloom" | "ascii",
-        threshold: globals.bloomThreshold,
-        intensity: globals.bloomIntensity,
-        radius: globals.bloomRadius,
-        columns: globals.asciiColumns,
-        background: globals.asciiBackground,
-        rampContrast: globals.asciiRampContrast,
-        grainAmount: 0,
-        grainScale: globals.grainScale,
-        seed: globals.seed,
-        sceneIsSrgb: true,
-      })
-    }
-
-    gl.setRenderTarget(previousTarget)
-    gl.setClearColor(previousClear, previousClearAlpha)
-  }, [gl, camera, visibleLayers, layerScenes, targets, composite, chain, globals])
+    )
+  }, [gl, camera, visibleLayers, layerScenes, compositor, chain, globals])
 
   // Priority > 0 takes over the render loop: react-three-fiber stops drawing the
   // root scene on its own and the composition controls the passes
@@ -251,11 +128,6 @@ function LayeredComposition({
     invalidate()
     return registerFrameRenderer(gl.domElement, renderComposition)
   }, [gl, invalidate, renderComposition])
-
-  const layerStops = (layer: GradientLayer): ColorStop[] => {
-    if (layer.isCustomMode && layer.customStops) return layer.customStops
-    return (colorSchemes[layer.colorScheme] ?? colorSchemes.redBlue).stops
-  }
 
   return (
     <>
@@ -274,7 +146,7 @@ function LayeredComposition({
             contrast={globals.contrast}
             blendSpace={globals.blendSpace}
             loopDuration={globals.loopDuration}
-            stops={layerStops(layer)}
+            stops={resolveLayerStops(layer, colorSchemes)}
             noiseScale={layer.noiseScale}
             flowIntensity={layer.flowIntensity}
             thresholdMin={layer.thresholdMin}

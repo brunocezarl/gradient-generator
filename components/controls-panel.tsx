@@ -17,7 +17,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogClose } from "@/components/ui/dialog"
-import { effects, useGradientStore, type GradientEffect } from "@/lib/store"
+import { activeLook, effects, getActiveLayer, useGradientStore, type GradientEffect } from "@/lib/store"
 import { CanvasSection } from "@/components/canvas-section"
 import { StopsEditor } from "@/components/stops-editor"
 import { StopDots } from "@/components/gradient-swatch"
@@ -25,6 +25,12 @@ import { TooltipHelp } from "@/components/tooltip-help"
 import { AnimationPresetsSelector } from "@/components/animation-presets-selector"
 import { PresetGallery, RandomHistoryStrip, CuratedLooks } from "@/components/preset-gallery"
 import { LayerManager } from "@/components/layer-manager"
+import {
+  LayerTarget,
+  SharedByLayers,
+  resetDescription,
+  useEditedLayerName,
+} from "@/components/layer-target"
 import { useToast } from "@/components/ui/use-toast"
 import { useMediaQuery } from "@/hooks/use-media-query"
 
@@ -42,20 +48,13 @@ export function ControlsPanel() {
   const isMobile = useMediaQuery('(max-width: 768px)')
 
   // Explicit selector instead of the whole store: the panel does not need to
-  // re-render when history, presets or layers change
+  // re-render when history or presets change
   const {
     speed,
     complexity,
-    noiseScale,
-    colorScheme,
-    isCustomMode,
-    customStops,
     colorSchemes,
-    flowIntensity,
     grainAmount,
     grainScale,
-    thresholdMin,
-    thresholdMax,
     vibrance,
     exposure,
     brightness,
@@ -99,16 +98,9 @@ export function ControlsPanel() {
     useShallow((state) => ({
       speed: state.speed,
       complexity: state.complexity,
-      noiseScale: state.noiseScale,
-      colorScheme: state.colorScheme,
-      isCustomMode: state.isCustomMode,
-      customStops: state.customStops,
       colorSchemes: state.colorSchemes,
-      flowIntensity: state.flowIntensity,
       grainAmount: state.grainAmount,
       grainScale: state.grainScale,
-      thresholdMin: state.thresholdMin,
-      thresholdMax: state.thresholdMax,
       vibrance: state.vibrance,
       exposure: state.exposure,
       brightness: state.brightness,
@@ -151,6 +143,19 @@ export function ControlsPanel() {
     }))
   )
 
+  // Color and shape come from whatever the controls act on: the selected layer in
+  // multi-layer mode, the scene otherwise. The setters above write to the same place.
+  const {
+    noiseScale,
+    colorScheme,
+    isCustomMode,
+    flowIntensity,
+    thresholdMin,
+    thresholdMax,
+  } = useGradientStore(useShallow(activeLook))
+  const layerName = useEditedLayerName()
+  const layerId = useGradientStore((state) => getActiveLayer(state)?.id)
+
   return (
     <div className="p-4">
       <CuratedLooks />
@@ -164,10 +169,12 @@ export function ControlsPanel() {
           className="w-full h-9 bg-neutral-900 text-white border-neutral-700 hover:bg-neutral-800 hover:border-neutral-600"
         >
           <Shuffle className="mr-2 h-4 w-4" />
-          Randomize
+          {layerName ? `Randomize ${layerName}` : "Randomize"}
         </Button>
         <RandomHistoryStrip />
       </div>
+
+      <LayerTarget />
       <Accordion
         type="multiple"
         value={openSections}
@@ -191,6 +198,7 @@ export function ControlsPanel() {
               <div className="flex items-center">
                 <Label className="text-white">Blend Space</Label>
                 <TooltipHelp content="How colors are interpolated. Oklab is perceptually uniform and avoids the dark middle between opposing hues; Linear is the physical mixing of light. In both, the colors you picked appear exactly as picked." />
+                <SharedByLayers />
               </div>
               <Select
                 value={blendSpace}
@@ -224,7 +232,8 @@ export function ControlsPanel() {
 
             {isCustomMode ? (
               <div>
-                <StopsEditor />
+                {/* The selected stop belongs to one palette: start over on another layer */}
+                <StopsEditor key={layerId ?? "scene"} />
                 <Button
                   onClick={() => setSaveDialogOpen(true)}
                   className="w-full h-9 mt-4 bg-blue-600 hover:bg-blue-500 text-white"
@@ -298,6 +307,7 @@ export function ControlsPanel() {
               <div className="flex items-center">
                 <Label className="text-white">Complexity: {complexity}</Label>
                 <TooltipHelp content="How much detail the gradient carries. Higher values create more intricate patterns but cost performance on slower devices." />
+                <SharedByLayers />
               </div>
               <Slider
                 value={[complexity]}
@@ -360,6 +370,7 @@ export function ControlsPanel() {
               <div className="flex items-center">
                 <Label className="text-white">Speed: {speed.toFixed(1)}</Label>
                 <TooltipHelp content="How fast the gradient animates. Higher values move faster." />
+                <SharedByLayers />
               </div>
               <Slider
                 value={[speed]}
@@ -668,7 +679,7 @@ export function ControlsPanel() {
             resetToDefaults()
             toast({
               title: "Settings reset",
-              description: "Every setting is back to its default value."
+              description: resetDescription(layerName),
             })
           }}
           variant="ghost"

@@ -82,6 +82,9 @@ export type StateSnapshot = {
   // version do not carry them.
   multiLayerMode?: boolean
   layers?: GradientLayer[]
+  // Which layer was being edited: its colors stand for the snapshot in a swatch,
+  // and restoring goes back to it when the current selection is gone.
+  activeLayerId?: string
 }
 
 // A full user-saved preset: colors + every animation parameter
@@ -118,8 +121,68 @@ function cloneLayers(layers: GradientLayer[]): GradientLayer[] {
   }))
 }
 
-// The part of a gradient that a layer owns, read from the single-layer scene…
-function sceneLook(state: GradientStore) {
+// The part of a gradient that a layer owns: which colors, which shape
+export type GradientLook = Pick<
+  GradientStore,
+  | "colorScheme"
+  | "isCustomMode"
+  | "customStops"
+  | "noiseScale"
+  | "flowIntensity"
+  | "thresholdMin"
+  | "thresholdMax"
+  | "seed"
+>
+
+type LayerSelection = {
+  multiLayerMode?: boolean
+  layers?: GradientLayer[]
+  activeLayerId?: string
+}
+
+/** The layer the controls act on, or undefined when there is a single scene */
+export function getActiveLayer(state: LayerSelection): GradientLayer | undefined {
+  if (!state.multiLayerMode) return undefined
+  return state.layers?.find((layer) => layer.id === state.activeLayerId) ?? state.layers?.[0]
+}
+
+/**
+ * The look on the controls: the selected layer's in multi-layer mode, the
+ * scene's otherwise. Also reads a snapshot, given the color schemes.
+ *
+ * Hands out the stored references, never copies: it is used as a selector, and a
+ * new array per read would re-render forever.
+ */
+export function activeLook(
+  state: GradientLook & LayerSelection & Pick<GradientStore, "colorSchemes">
+): GradientLook {
+  const layer = getActiveLayer(state)
+  const source = layer ?? state
+  return {
+    colorScheme: source.colorScheme,
+    // A layer without stops of its own draws its scheme, whatever the flag says
+    isCustomMode: source.isCustomMode && source.customStops !== undefined,
+    customStops: source.customStops ?? resolveLayerStops(source, state.colorSchemes),
+    noiseScale: source.noiseScale,
+    flowIntensity: source.flowIntensity,
+    thresholdMin: source.thresholdMin,
+    thresholdMax: source.thresholdMax,
+    seed: source.seed,
+  }
+}
+
+// Writes a look change where the controls are pointing. The scene is left alone
+// in multi-layer mode: it is the gradient to go back to when layers are off.
+function withLook(state: GradientStore, look: Partial<GradientLook>): Partial<GradientStore> {
+  const target = getActiveLayer(state)
+  if (!target) return look
+  return {
+    layers: state.layers.map((layer) => (layer.id === target.id ? { ...layer, ...look } : layer)),
+  }
+}
+
+// The look copied from the single-layer scene…
+function sceneLook(state: GradientLook): GradientLook {
   return {
     colorScheme: state.colorScheme,
     isCustomMode: state.isCustomMode,
@@ -175,6 +238,7 @@ function captureSnapshot(state: GradientStore): StateSnapshot {
     loopDuration: state.loopDuration,
     multiLayerMode: state.multiLayerMode,
     layers: cloneLayers(state.layers),
+    activeLayerId: state.activeLayerId,
   }
 }
 
@@ -220,10 +284,11 @@ function snapshotToState(
     const layers = cloneLayers(snapshot.layers)
     patch.layers = layers
     patch.multiLayerMode = snapshot.multiLayerMode ?? false
-    // Keeps the selected layer when it survives the restored snapshot
-    patch.activeLayerId = layers.some((layer) => layer.id === currentActiveLayerId)
-      ? currentActiveLayerId
-      : layers[0].id
+    // Keeps the selected layer when it survives the restored snapshot; otherwise
+    // goes back to the one selected then. The controls edit the selected layer, so
+    // undoing "Add layer" must not leave them pointing at a third one.
+    const has = (id?: string) => layers.some((layer) => layer.id === id)
+    patch.activeLayerId = [currentActiveLayerId, snapshot.activeLayerId].find(has) ?? layers[0].id
   }
 
   return patch
@@ -540,10 +605,18 @@ const defaultState: Omit<GradientStore, keyof StoreActions> = {
 export function resolveActiveStops(
   state: Pick<GradientStore, "isCustomMode" | "customStops" | "colorScheme" | "colorSchemes">
 ): ColorStop[] {
-  if (state.isCustomMode) return state.customStops
+  return resolveLayerStops(state, state.colorSchemes)
+}
+
+/** Same for a layer, whose stops may be missing even in custom mode */
+export function resolveLayerStops(
+  layer: Pick<GradientLayer, "isCustomMode" | "customStops" | "colorScheme">,
+  colorSchemes: GradientStore["colorSchemes"]
+): ColorStop[] {
+  if (layer.isCustomMode && layer.customStops) return layer.customStops
   const scheme =
-    (Object.prototype.hasOwnProperty.call(state.colorSchemes, state.colorScheme) ? state.colorSchemes[state.colorScheme] : undefined) ??
-    state.colorSchemes.redBlue ??
+    (Object.prototype.hasOwnProperty.call(colorSchemes, layer.colorScheme) ? colorSchemes[layer.colorScheme] : undefined) ??
+    colorSchemes.redBlue ??
     defaultState.colorSchemes.redBlue
   return scheme.stops
 }
@@ -786,6 +859,16 @@ export const useGradientStore = create<GradientStore>()(
         lastHistoryTime = now
       }
 
+      const editLook = (look: Partial<GradientLook>) => set((state) => withLook(state, look))
+
+      // Continuous edit of a look value. The layer is part of the key: the same
+      // slider moved on two layers in a row is two steps to undo, not one.
+      const dragLook = (control: string, look: Partial<GradientLook>) => {
+        const layer = getActiveLayer(get())
+        recordEdit(layer ? `layer:${layer.id}:${control}` : control)
+        editLook(look)
+      }
+
       return {
       ...defaultState,
       activeLayerId: defaultState.layers[0].id,
@@ -908,28 +991,32 @@ export const useGradientStore = create<GradientStore>()(
         set({ complexity: value })
       },
       setNoiseScale: (value) => {
-        recordEdit("noiseScale")
-        set({ noiseScale: value })
+        dragLook("noiseScale", { noiseScale: value })
       },
 
       setColorScheme: (value) => {
         get().pushHistory()
-        set({ colorScheme: value })
+        editLook({ colorScheme: value })
       },
 
       toggleMenu: () => set((state) => ({ menuOpen: !state.menuOpen })),
 
       setCustomMode: (value) => {
         get().pushHistory()
-        set({ isCustomMode: value })
+        // A layer may never have had stops of its own: custom mode starts from the
+        // colors it is showing
+        editLook(
+          value
+            ? { isCustomMode: true, customStops: cloneStops(activeLook(get()).customStops) }
+            : { isCustomMode: false }
+        )
       },
 
       // ─── Advanced controls ─────────────────────────────────────────────────
 
       setAdvancedMode: (value) => set({ advancedMode: value }),
       setFlowIntensity: (value) => {
-        recordEdit("flowIntensity")
-        set({ flowIntensity: value })
+        dragLook("flowIntensity", { flowIntensity: value })
       },
       setGrainAmount: (value) => {
         recordEdit("grainAmount")
@@ -940,12 +1027,12 @@ export const useGradientStore = create<GradientStore>()(
         set({ grainScale: value })
       },
       setThresholdMin: (value) => {
-        recordEdit("thresholdMin")
-        set({ thresholdMin: value })
+        dragLook("thresholdMin", { thresholdMin: value })
       },
       setThresholdMax: (value) => {
-        recordEdit("thresholdMax")
-        set({ thresholdMax: Math.max(value, get().thresholdMin + 0.1) })
+        dragLook("thresholdMax", {
+          thresholdMax: Math.max(value, activeLook(get()).thresholdMin + 0.1),
+        })
       },
       setVibrance: (value) => {
         recordEdit("vibrance")
@@ -1001,7 +1088,7 @@ export const useGradientStore = create<GradientStore>()(
       },
       shuffleSeed: () => {
         get().pushHistory()
-        set({ seed: generateSeed() })
+        editLook({ seed: generateSeed() })
       },
 
       // The artboard is framing, not part of the gradient's look: it stays out of
@@ -1012,32 +1099,34 @@ export const useGradientStore = create<GradientStore>()(
       // ─── Color stops ───────────────────────────────────────────────────────
 
       setStopColor: (index, color) => {
-        recordEdit(`stopColor:${index}`)
-        set((state) => ({ customStops: updateStopColor(state.customStops, index, color) }))
+        dragLook(`stopColor:${index}`, {
+          customStops: updateStopColor(activeLook(get()).customStops, index, color),
+        })
       },
 
       setStopPosition: (index, position) => {
-        recordEdit(`stopPosition:${index}`)
-        set((state) => ({
-          customStops: updateStopPosition(state.customStops, index, position),
-        }))
+        dragLook(`stopPosition:${index}`, {
+          customStops: updateStopPosition(activeLook(get()).customStops, index, position),
+        })
       },
 
       // Used by harmonies, palette extraction and presets: replaces the whole
       // palette at once, as a single history step
       setStops: (stops) => {
         get().pushHistory()
-        set({ customStops: sortStops(normalizeStops(stops, get().customStops)) })
+        editLook({
+          customStops: sortStops(normalizeStops(stops, activeLook(get()).customStops)),
+        })
       },
 
       addStop: () => {
         get().pushHistory()
-        set((state) => ({ customStops: insertStop(state.customStops, state.blendSpace) }))
+        editLook({ customStops: insertStop(activeLook(get()).customStops, get().blendSpace) })
       },
 
       removeStop: (index) => {
         get().pushHistory()
-        set((state) => ({ customStops: removeStopAt(state.customStops, index) }))
+        editLook({ customStops: removeStopAt(activeLook(get()).customStops, index) })
       },
 
       // ─── Save custom scheme ────────────────────────────────────────────────
@@ -1048,19 +1137,20 @@ export const useGradientStore = create<GradientStore>()(
           return {
             colorSchemes: {
               ...state.colorSchemes,
-              [key]: { stops: cloneStops(state.customStops), name },
+              [key]: { stops: cloneStops(activeLook(state).customStops), name },
             },
-            colorScheme: key,
-            isCustomMode: false,
+            ...withLook(state, { colorScheme: key, isCustomMode: false }),
           }
         }),
 
       // ─── Reset to defaults ─────────────────────────────────────────────────
 
-      // Restores only the animation parameters and colors. User-saved schemes,
-      // layers and UI state are preserved.
+      // Restores only the animation parameters and colors, on the controls' target:
+      // in multi-layer mode the selected layer goes back to the default look and
+      // the rest of the stack stays, as do user-saved schemes and UI state.
       resetToDefaults: () => {
         get().pushHistory()
+        if (get().multiLayerMode) editLook(sceneLook(defaultState))
         set({
           isPlaying: defaultState.isPlaying,
           speed: defaultState.speed,
@@ -1239,6 +1329,8 @@ export const useGradientStore = create<GradientStore>()(
           set({
             speed: preset.speed,
             complexity: preset.complexity,
+          })
+          editLook({
             noiseScale: preset.noiseScale,
             colorScheme: preset.colorScheme,
             isCustomMode: false,
@@ -1262,12 +1354,19 @@ export const useGradientStore = create<GradientStore>()(
         // other — visually, mud
         const palette = randomPalette({ count: randInt(2, 4) })
 
-        set({
-          speed: parseFloat(rand(0.2, 2.5).toFixed(1)),
-          complexity: randInt(1, 8),
+        // Shared by every layer, so rolling one layer leaves them alone — the rest
+        // of the composition must not move
+        if (!get().multiLayerMode) {
+          set({
+            speed: parseFloat(rand(0.2, 2.5).toFixed(1)),
+            complexity: randInt(1, 8),
+            grainAmount: parseFloat(rand(0, 0.15).toFixed(2)),
+          })
+        }
+
+        editLook({
           noiseScale: parseFloat(rand(0.5, 4.5).toFixed(1)),
           flowIntensity: parseFloat(rand(0.1, 0.9).toFixed(2)),
-          grainAmount: parseFloat(rand(0, 0.15).toFixed(2)),
           thresholdMin: parseFloat(tMin.toFixed(2)),
           thresholdMax: parseFloat(tMax.toFixed(2)),
           // Draw the shape too, not just the colors and the rhythm

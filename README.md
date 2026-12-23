@@ -49,8 +49,9 @@ noise, rendered through React Three Fiber.
   links — "Roll Shape" changes the drawing while keeping colors and rhythm
 - **Multi-layer** in a single WebGL context: each layer renders into a render
   target and blending happens in the shader (the Compositing and Blending Level
-  1 formulas), with drag-and-drop reordering. Motion and finishing come from
-  global state; each layer owns its shape
+  1 formulas), with drag-and-drop reordering. The panel edits the selected layer,
+  shown at its top: each layer owns its colors, shape and flow, while speed,
+  complexity, blend space and finishing are shared
 - **Animation presets** and a randomizer with a **history of recent rolls**
   (click a thumbnail to bring a good result back)
 - **Full presets** saved by the user: colors plus every animation parameter,
