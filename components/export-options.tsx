@@ -17,7 +17,8 @@ import {
 import { ImageIcon, Loader2, Code2, Copy, Check, Download } from "lucide-react"
 import { useToast } from "@/components/ui/use-toast"
 import { useShallow } from "zustand/react/shallow"
-import { useGradientStore, resolveActiveStops } from "@/lib/store"
+import { useEditedLayerName } from "@/components/layer-target"
+import { activeLook, useGradientStore, resolveActiveStops } from "@/lib/store"
 import { stopsToCss } from "@/lib/color-stops"
 import {
   generateTokens,
@@ -62,16 +63,11 @@ export function ExportOptions({ onExport, containerRef }: ExportOptionsProps) {
 
   const [tokenFormat, setTokenFormat] = useState<TokenFormat>("css")
 
-  const { colorScheme, colorSchemes, isCustomMode, customStops, blendSpace } =
-    useGradientStore(
-      useShallow((state) => ({
-        colorScheme: state.colorScheme,
-        colorSchemes: state.colorSchemes,
-        isCustomMode: state.isCustomMode,
-        customStops: state.customStops,
-        blendSpace: state.blendSpace,
-      }))
-    )
+  // With layers on, tokens describe the palette on the controls: the selected layer
+  const { colorScheme, isCustomMode, customStops } = useGradientStore(useShallow(activeLook))
+  const colorSchemes = useGradientStore((state) => state.colorSchemes)
+  const blendSpace = useGradientStore((state) => state.blendSpace)
+  const layerName = useEditedLayerName()
 
   const stops = resolveActiveStops({ isCustomMode, customStops, colorScheme, colorSchemes })
   const schemeName = isCustomMode
@@ -217,7 +213,8 @@ export function ExportOptions({ onExport, containerRef }: ExportOptionsProps) {
                 {tokens}
               </pre>
               <p className="text-xs text-neutral-400">
-All {stops.length} stops with their positions, hue/chroma/lightness in OKLCH, and
+                {layerName && `Colors of ${layerName}, the one selected in the editor. `}
+                All {stops.length} stops with their positions, hue/chroma/lightness in OKLCH, and
                 the CSS gradient in the same interpolation space as the render.
               </p>
             </div>

@@ -15,12 +15,15 @@ import {
 import { Save, Trash2, Dices, Download, Upload } from "lucide-react"
 import {
   useGradientStore,
+  activeLook,
   resolveActiveStops,
+  resolveLayerStops,
   StateSnapshot,
   GradientStore,
 } from "@/lib/store"
 import { curatedPresets } from "@/lib/curated-presets"
 import { stopsToCss } from "@/lib/color-stops"
+import { paintOrder } from "@/lib/layer-utils"
 import { disposeThumbnailRenderer, renderThumbnail } from "@/lib/thumbnail"
 import { useToast } from "@/components/ui/use-toast"
 import { ToastAction } from "@/components/ui/toast"
@@ -32,12 +35,8 @@ export function snapshotToGradientCSS(
   snapshot: StateSnapshot,
   colorSchemes: GradientStore["colorSchemes"],
 ): string {
-  const stops = resolveActiveStops({
-    isCustomMode: snapshot.isCustomMode,
-    customStops: snapshot.customStops,
-    colorScheme: snapshot.colorScheme,
-    colorSchemes,
-  })
+  // With layers, the one that was being edited stands for the composition
+  const stops = resolveActiveStops({ ...activeLook({ ...snapshot, colorSchemes }), colorSchemes })
   return stopsToCss(stops, snapshot.blendSpace)
 }
 
@@ -68,12 +67,14 @@ function useSnapshotThumbnails(
       const preset = pending[index]
       const snapshot = preset.snapshot
       const dataUrl = renderThumbnail({
-        stops: resolveActiveStops({
-          isCustomMode: snapshot.isCustomMode,
-          customStops: snapshot.customStops,
-          colorScheme: snapshot.colorScheme,
-          colorSchemes,
-        }),
+        stops: resolveActiveStops({ ...snapshot, colorSchemes }),
+        layers:
+          snapshot.multiLayerMode && snapshot.layers?.length
+            ? paintOrder(snapshot.layers).map((layer) => ({
+                ...layer,
+                stops: resolveLayerStops(layer, colorSchemes),
+              }))
+            : undefined,
         complexity: snapshot.complexity,
         noiseScale: snapshot.noiseScale,
         flowIntensity: snapshot.flowIntensity,

@@ -4,6 +4,7 @@
 import { createShareableURL, parseShareableURL } from "@/lib/share-utils"
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import {
+  activeLook,
   useGradientStore,
   resolveActiveStops,
   migratePersistedState,
@@ -11,6 +12,7 @@ import {
   PERSIST_VERSION,
   type StateSnapshot,
 } from "@/lib/store"
+import { createDefaultLayer } from "@/lib/layer-utils"
 
 // Snapshot of the initial state, restored between tests
 const initialState = useGradientStore.getState()
@@ -92,16 +94,25 @@ describe("resetToDefaults", () => {
     expect(state.colorScheme).toBe("redBlue")
   })
 
-  it("preserva as camadas e o modo multi-camadas", () => {
+  it("keeps the stack, resetting only the look of the selected layer", () => {
     useGradientStore.getState().setMultiLayerMode(true)
+    useGradientStore.getState().setNoiseScale(3)
     useGradientStore.getState().addLayer()
-    const layersBefore = useGradientStore.getState().layers
+    const [selected, other] = useGradientStore.getState().layers
 
     useGradientStore.getState().resetToDefaults()
 
     const state = useGradientStore.getState()
     expect(state.multiLayerMode).toBe(true)
-    expect(state.layers).toEqual(layersBefore)
+    expect(state.layers).toHaveLength(2)
+    expect(state.layers[1]).toBe(other)
+    expect(state.layers[0]).toMatchObject({
+      id: selected.id,
+      opacity: selected.opacity,
+      blendMode: selected.blendMode,
+      noiseScale: 0.6,
+      seed: [0, 0],
+    })
   })
 })
 
@@ -162,6 +173,24 @@ describe("undo/redo with coalescing", () => {
       useGradientStore.getState().setSpeed(1 + (i % 9) / 10)
     }
     expect(useGradientStore.getState().past.length).toBeLessThanOrEqual(50)
+  })
+})
+
+describe("rollBack", () => {
+  it("lets the next edit of the same control be undone, even right away", () => {
+    const { thresholdMax, past, future } = useGradientStore.getState()
+
+    // What a preview does: edits through the setters, then puts everything back
+    useGradientStore.getState().setThresholdMax(0.9)
+    useGradientStore.getState().rollBack({ thresholdMax, past, future })
+    expect(useGradientStore.getState()).toMatchObject({ thresholdMax, past: [], future: [] })
+
+    advance(100)
+    useGradientStore.getState().setThresholdMax(0.8)
+    expect(useGradientStore.getState().past).toHaveLength(1)
+
+    useGradientStore.getState().undo()
+    expect(useGradientStore.getState().thresholdMax).toBe(thresholdMax)
   })
 })
 
@@ -816,6 +845,105 @@ describe("switching multi-layer mode", () => {
 })
 
 // ─── History covering layers ─────────────────────────────────────────────────
+
+describe("the controls edit the selected layer", () => {
+  const stops = [
+    { color: [0, 0, 0] as [number, number, number], position: 0 },
+    { color: [1, 1, 1] as [number, number, number], position: 1 },
+  ]
+  const store = () => useGradientStore.getState()
+  const look = () => activeLook(store())
+
+  // Every action that changes color or shape, and what it leaves on the controls
+  const edits: [string, () => void, () => unknown, unknown][] = [
+    ["noise scale", () => store().setNoiseScale(3.3), () => look().noiseScale, 3.3],
+    ["flow", () => store().setFlowIntensity(0.8), () => look().flowIntensity, 0.8],
+    ["threshold minimum", () => store().setThresholdMin(0.2), () => look().thresholdMin, 0.2],
+    ["threshold maximum", () => store().setThresholdMax(0.85), () => look().thresholdMax, 0.85],
+    ["scheme", () => store().setColorScheme("neon"), () => look().colorScheme, "neon"],
+    ["custom mode", () => store().setCustomMode(true), () => look().isCustomMode, true],
+    ["palette", () => store().setStops(stops), () => look().customStops, stops],
+    ["stop color", () => store().setStopColor(0, [0, 1, 0]), () => look().customStops[0].color, [0, 1, 0]],
+    ["stop position", () => store().setStopPosition(1, 0.4), () => look().customStops[1].position, 0.4],
+    ["add stop", () => store().addStop(), () => look().customStops.length, 4],
+    ["remove stop", () => store().removeStop(0), () => look().customStops.length, 2],
+    ["save scheme", () => store().saveCustomScheme("Mine"), () => store().colorSchemes[look().colorScheme].name, "Mine"],
+    ["roll shape", () => store().shuffleSeed(), () => look().seed[0] !== 0, true],
+    ["randomize", () => store().randomize(), () => look().isCustomMode && look().seed[0] !== 0, true],
+    ["animation preset", () => store().applyAnimationPreset("energetic"), () => look().noiseScale, 3],
+  ]
+
+  const twoLayers = () => {
+    const layers = [createDefaultLayer("top"), createDefaultLayer("bottom")]
+    useGradientStore.setState({ multiLayerMode: true, layers, activeLayerId: "bottom" })
+  }
+  const scene = ({ colorScheme, isCustomMode, customStops, noiseScale, flowIntensity, thresholdMin, thresholdMax, seed } = store()) =>
+    ({ colorScheme, isCustomMode, customStops, noiseScale, flowIntensity, thresholdMin, thresholdMax, seed })
+
+  it.each(edits)("%s, leaving the other layer and the scene alone", (_name, edit, read, expected) => {
+    twoLayers()
+    const [top, bottom] = store().layers
+    const sceneBefore = scene()
+
+    edit()
+
+    expect(read()).toEqual(expected)
+    expect(store().layers[1]).not.toEqual(bottom)
+    expect(store().layers[0]).toBe(top)
+    expect(scene()).toEqual(sceneBefore)
+  })
+
+  it.each(edits)("%s on the scene while layers are off", (_name, edit, read, expected) => {
+    twoLayers()
+    useGradientStore.setState({ multiLayerMode: false })
+    const { layers } = store()
+
+    edit()
+
+    expect(read()).toEqual(expected)
+    expect(store().layers).toBe(layers)
+  })
+
+  it("custom mode starts from the colors a layer is showing", () => {
+    twoLayers()
+    store().setColorScheme("neon")
+    store().setCustomMode(true)
+    expect(store().layers[1].customStops).toEqual(store().colorSchemes.neon.stops)
+  })
+
+  it("randomizing a layer does not touch what every layer shares", () => {
+    twoLayers()
+    useGradientStore.setState({ speed: 2.9, complexity: 9, grainAmount: 0.19 })
+    store().randomize()
+    expect(store()).toMatchObject({ speed: 2.9, complexity: 9, grainAmount: 0.19 })
+  })
+
+  it("the same control on two layers in a row is two steps to undo", () => {
+    twoLayers()
+    store().setNoiseScale(2.5)
+    store().setActiveLayer("top")
+    store().setNoiseScale(3.5)
+
+    store().undo()
+    expect(store().layers.map((layer) => layer.noiseScale)).toEqual([0.6, 2.5])
+    store().undo()
+    expect(store().layers.map((layer) => layer.noiseScale)).toEqual([0.6, 0.6])
+  })
+
+  it("undoing a new layer goes back to editing the one selected before it", () => {
+    twoLayers()
+    store().addLayer()
+    store().undo()
+    store().setNoiseScale(2.5)
+    expect(store().layers.map((layer) => layer.noiseScale)).toEqual([0.6, 2.5])
+  })
+
+  it("hands out stable references, so it can be used as a selector", () => {
+    twoLayers()
+    expect(look().customStops).toBe(look().customStops)
+    expect(look().seed).toBe(look().seed)
+  })
+})
 
 describe("layer undo/redo", () => {
   it("undoes creating a layer", () => {

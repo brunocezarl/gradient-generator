@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/select"
 import { Plus, Trash2, Sparkles } from "lucide-react"
 import { useShallow } from "zustand/react/shallow"
-import { useGradientStore } from "@/lib/store"
+import { activeLook, useGradientStore } from "@/lib/store"
 import {
   MAX_STOPS,
   MIN_STOPS,
@@ -44,7 +44,7 @@ export function StopsEditor() {
   const { stops, blendSpace, setStopColor, setStopPosition, setStops, addStop, removeStop } =
     useGradientStore(
       useShallow((state) => ({
-        stops: state.customStops,
+        stops: activeLook(state).customStops,
         blendSpace: state.blendSpace,
         setStopColor: state.setStopColor,
         setStopPosition: state.setStopPosition,

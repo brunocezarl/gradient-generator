@@ -3,6 +3,7 @@
 import { useRef, useEffect, useCallback } from "react"
 import { GradientScene } from "@/components/gradient-scene"
 import { ControlsPanel } from "@/components/controls-panel"
+import { resetDescription, useEditedLayerName } from "@/components/layer-target"
 import ErrorBoundary from "@/components/error-boundary"
 import WebGLNotSupported from "@/components/webgl-not-supported"
 import { ExportOptions } from "@/components/export-options"
@@ -52,6 +53,7 @@ export default function GradientGenerator() {
   const toggleSidebar = useGradientStore((state) => state.toggleMenu)
   const isPlaying = useGradientStore((state) => state.isPlaying)
   const setIsPlaying = useGradientStore((state) => state.setIsPlaying)
+  const layerName = useEditedLayerName()
   const resetToDefaults = useGradientStore((state) => state.resetToDefaults)
   const undo = useGradientStore((state) => state.undo)
   const redo = useGradientStore((state) => state.redo)
@@ -146,7 +148,7 @@ export default function GradientGenerator() {
       resetToDefaults()
       toast({
         title: "Settings reset",
-        description: "Every setting is back to its default value.",
+        description: resetDescription(layerName),
       })
     },
     onFullscreen: () => toggleFullscreen(artboardRef.current ?? undefined),

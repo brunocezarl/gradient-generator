@@ -16,6 +16,7 @@ import { useShallow } from "zustand/react/shallow"
 import { useGradientStore } from "@/lib/store"
 import { playback } from "@/lib/playback"
 import { TooltipHelp } from "@/components/tooltip-help"
+import { useEditedLayerName } from "@/components/layer-target"
 
 // Scrub window when no loop is set: a free animation has no end, so the ruler
 // just follows the current instant
@@ -42,6 +43,8 @@ export function TimelineBar() {
         shuffleSeed: state.shuffleSeed,
       }))
     )
+
+  const layerName = useEditedLayerName()
 
   // Time lives outside React (lib/playback.ts). The ruler mirrors the clock in
   // its own rAF so the whole tree does not re-render at 60 fps.
@@ -180,7 +183,7 @@ export function TimelineBar() {
           size="sm"
           className="h-11 w-11 px-0 sm:h-8 sm:w-auto sm:px-3 text-xs text-neutral-300 hover:text-white hover:bg-neutral-800"
           onClick={shuffleSeed}
-          title="Roll another shape, keeping colors and rhythm"
+          title={`Roll another shape${layerName ? ` for ${layerName}` : ""}, keeping colors and rhythm`}
           aria-label="Roll Shape"
         >
           <Waves className="h-3.5 w-3.5" />

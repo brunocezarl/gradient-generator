@@ -41,6 +41,12 @@ export const blendModes = {
   exclusion: "Exclusion",
 }
 
+// Visible layers in the order they are painted, bottom to top. layers[0] is the
+// topmost one, as listed in the UI.
+export function paintOrder(layers: readonly GradientLayer[]): GradientLayer[] {
+  return [...layers].reverse().filter((layer) => layer.visible)
+}
+
 // Create a new layer with default settings.
 // The default seed [0, 0] makes the first layer match the single-layer scene —
 // turning multi-layer mode on does not change the image.

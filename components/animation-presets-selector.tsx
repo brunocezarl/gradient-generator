@@ -6,13 +6,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Slider } from "@/components/ui/slider"
 import { Wand2, Play, Pause, Save } from "lucide-react"
-import { useGradientStore } from "@/lib/store"
+import { useGradientStore, type GradientStore } from "@/lib/store"
 import { animationPresets } from "@/lib/animation-presets"
 import { useToast } from "@/components/ui/use-toast"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
-// Interface para o preset personalizado
+// Preset built in the Custom tab
 interface CustomPreset {
   name: string;
   speed: number;
@@ -30,7 +30,7 @@ export function AnimationPresetsSelector() {
   const [activeTab, setActiveTab] = useState("presets")
   const [previewActive, setPreviewActive] = useState(false)
   const [customPreset, setCustomPreset] = useState<CustomPreset>({
-    name: "Meu Preset",
+    name: "My preset",
     speed: 1.0,
     complexity: 3,
     noiseScale: 2.0,
@@ -41,181 +41,87 @@ export function AnimationPresetsSelector() {
     thresholdMax: 0.7
   })
 
-  // Reference to the preview timer
-  const previewTimerRef = useRef<NodeJS.Timeout | null>(null)
-
-  // State and actions from the store
-  const {
-    applyAnimationPreset,
-    saveCustomScheme,
-    setSpeed,
-    setComplexity,
-    setNoiseScale,
-    setColorScheme,
-    setFlowIntensity,
-    setGrainAmount,
-    setThresholdMin,
-    setThresholdMax,
-    // Current values, to restore after the preview
-    speed: currentSpeed,
-    complexity: currentComplexity,
-    noiseScale: currentNoiseScale,
-    colorScheme: currentColorScheme,
-    flowIntensity: currentFlowIntensity,
-    grainAmount: currentGrainAmount,
-    thresholdMin: currentThresholdMin,
-    thresholdMax: currentThresholdMax
-  } = useGradientStore()
+  const applyAnimationPreset = useGradientStore((state) => state.applyAnimationPreset)
 
   const { toast } = useToast()
 
-  // Keep the original values so the preview can be rolled back
-  const originalValuesRef = useRef({
-    speed: currentSpeed,
-    complexity: currentComplexity,
-    noiseScale: currentNoiseScale,
-    colorScheme: currentColorScheme,
-    flowIntensity: currentFlowIntensity,
-    grainAmount: currentGrainAmount,
-    thresholdMin: currentThresholdMin,
-    thresholdMax: currentThresholdMax
-  })
+  // What the preview replaced, and the timer that brings it back. The preview goes
+  // through the same setters as an edit, so it puts the history back as well:
+  // looking at a preset is not something to undo.
+  const beforePreviewRef = useRef<Partial<GradientStore> | null>(null)
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Refresh the original values when the dialog opens
-  useEffect(() => {
-    if (open) {
-      originalValuesRef.current = {
-        speed: currentSpeed,
-        complexity: currentComplexity,
-        noiseScale: currentNoiseScale,
-        colorScheme: currentColorScheme,
-        flowIntensity: currentFlowIntensity,
-        grainAmount: currentGrainAmount,
-        thresholdMin: currentThresholdMin,
-        thresholdMax: currentThresholdMax
-      }
-    }
-  }, [open, currentSpeed, currentComplexity, currentNoiseScale, currentColorScheme,
-      currentFlowIntensity, currentGrainAmount, currentThresholdMin, currentThresholdMax])
+  const restoreBeforePreview = () => {
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current)
+    previewTimerRef.current = null
+    if (beforePreviewRef.current) useGradientStore.getState().rollBack(beforePreviewRef.current)
+    beforePreviewRef.current = null
+  }
 
-  // Clear the preview timer when the component unmounts
-  useEffect(() => {
-    return () => {
-      if (previewTimerRef.current) {
-        clearTimeout(previewTimerRef.current)
-      }
-    }
-  }, [])
+  // Leaving with a preview running must not keep it
+  useEffect(() => restoreBeforePreview, [])
 
   // Apply the preset and close the dialog
   const handleSelectPreset = (presetId: string) => {
+    // A preview still running would undo this one when its time is up
+    stopPreview()
     applyAnimationPreset(presetId)
     setOpen(false)
 
     toast({
-      title: "Preset aplicado",
-      description: `O preset "${animationPresets[presetId].name}" foi aplicado com sucesso.`,
+      title: "Preset applied",
+      description: animationPresets[presetId].name,
     })
   }
 
-  // Start the preview
+  const applyCustomPreset = () => {
+    const store = useGradientStore.getState()
+    store.setSpeed(customPreset.speed)
+    store.setComplexity(customPreset.complexity)
+    store.setNoiseScale(customPreset.noiseScale)
+    store.setColorScheme(customPreset.colorScheme)
+    if (customPreset.flowIntensity !== undefined) store.setFlowIntensity(customPreset.flowIntensity)
+    if (customPreset.grainAmount !== undefined) store.setGrainAmount(customPreset.grainAmount)
+    if (customPreset.thresholdMin !== undefined) store.setThresholdMin(customPreset.thresholdMin)
+    if (customPreset.thresholdMax !== undefined) store.setThresholdMax(customPreset.thresholdMax)
+  }
+
+  // Shows the preset for five seconds
   const startPreview = () => {
-    // Salvar os valores atuais
-    originalValuesRef.current = {
-      speed: currentSpeed,
-      complexity: currentComplexity,
-      noiseScale: currentNoiseScale,
-      colorScheme: currentColorScheme,
-      flowIntensity: currentFlowIntensity,
-      grainAmount: currentGrainAmount,
-      thresholdMin: currentThresholdMin,
-      thresholdMax: currentThresholdMax
+    const state = useGradientStore.getState()
+    beforePreviewRef.current = {
+      speed: state.speed,
+      complexity: state.complexity,
+      grainAmount: state.grainAmount,
+      noiseScale: state.noiseScale,
+      colorScheme: state.colorScheme,
+      flowIntensity: state.flowIntensity,
+      thresholdMin: state.thresholdMin,
+      thresholdMax: state.thresholdMax,
+      layers: state.layers,
+      past: state.past,
+      future: state.future,
     }
-
-    // Aplicar os valores do preset personalizado
-    setSpeed(customPreset.speed)
-    setComplexity(customPreset.complexity)
-    setNoiseScale(customPreset.noiseScale)
-    setColorScheme(customPreset.colorScheme)
-
-    if (customPreset.flowIntensity !== undefined) {
-      setFlowIntensity(customPreset.flowIntensity)
-    }
-
-    if (customPreset.grainAmount !== undefined) {
-      setGrainAmount(customPreset.grainAmount)
-    }
-
-    if (customPreset.thresholdMin !== undefined) {
-      setThresholdMin(customPreset.thresholdMin)
-    }
-
-    if (customPreset.thresholdMax !== undefined) {
-      setThresholdMax(customPreset.thresholdMax)
-    }
-
+    applyCustomPreset()
     setPreviewActive(true)
-
-    // Restore the original values after five seconds
-    previewTimerRef.current = setTimeout(() => {
-      stopPreview()
-    }, 5000)
+    previewTimerRef.current = setTimeout(stopPreview, 5000)
   }
 
-  // Stop the preview
   const stopPreview = () => {
-    // Restaurar os valores originais
-    setSpeed(originalValuesRef.current.speed)
-    setComplexity(originalValuesRef.current.complexity)
-    setNoiseScale(originalValuesRef.current.noiseScale)
-    setColorScheme(originalValuesRef.current.colorScheme)
-    setFlowIntensity(originalValuesRef.current.flowIntensity)
-    setGrainAmount(originalValuesRef.current.grainAmount)
-    setThresholdMin(originalValuesRef.current.thresholdMin)
-    setThresholdMax(originalValuesRef.current.thresholdMax)
-
+    restoreBeforePreview()
     setPreviewActive(false)
-
-    // Limpar o timer
-    if (previewTimerRef.current) {
-      clearTimeout(previewTimerRef.current)
-      previewTimerRef.current = null
-    }
   }
 
-  // Save the custom preset
   const saveCustomPreset = () => {
-    // Aplicar os valores do preset personalizado permanentemente
-    setSpeed(customPreset.speed)
-    setComplexity(customPreset.complexity)
-    setNoiseScale(customPreset.noiseScale)
-    setColorScheme(customPreset.colorScheme)
-
-    if (customPreset.flowIntensity !== undefined) {
-      setFlowIntensity(customPreset.flowIntensity)
-    }
-
-    if (customPreset.grainAmount !== undefined) {
-      setGrainAmount(customPreset.grainAmount)
-    }
-
-    if (customPreset.thresholdMin !== undefined) {
-      setThresholdMin(customPreset.thresholdMin)
-    }
-
-    if (customPreset.thresholdMax !== undefined) {
-      setThresholdMax(customPreset.thresholdMax)
-    }
-
+    // Back to the real starting point first, or the running preview would take
+    // the applied preset away with it
+    stopPreview()
+    applyCustomPreset()
     setOpen(false)
 
-    toast({
-      title: "Preset personalizado aplicado",
-      description: `O preset "${customPreset.name}" foi aplicado com sucesso.`,
-    })
+    toast({ title: "Preset applied", description: customPreset.name })
   }
 
-  // Atualizar um campo do preset personalizado
   const updateCustomPreset = (field: keyof CustomPreset, value: any) => {
     setCustomPreset(prev => ({
       ...prev,
