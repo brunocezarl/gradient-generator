@@ -176,6 +176,24 @@ describe("undo/redo with coalescing", () => {
   })
 })
 
+describe("rollBack", () => {
+  it("lets the next edit of the same control be undone, even right away", () => {
+    const { thresholdMax, past, future } = useGradientStore.getState()
+
+    // What a preview does: edits through the setters, then puts everything back
+    useGradientStore.getState().setThresholdMax(0.9)
+    useGradientStore.getState().rollBack({ thresholdMax, past, future })
+    expect(useGradientStore.getState()).toMatchObject({ thresholdMax, past: [], future: [] })
+
+    advance(100)
+    useGradientStore.getState().setThresholdMax(0.8)
+    expect(useGradientStore.getState().past).toHaveLength(1)
+
+    useGradientStore.getState().undo()
+    expect(useGradientStore.getState().thresholdMax).toBe(thresholdMax)
+  })
+})
+
 describe("importSettings", () => {
   it("is undoable: a link must not destroy the composition it replaces", () => {
     useGradientStore.getState().addLayer()

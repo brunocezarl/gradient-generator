@@ -417,6 +417,9 @@ export type GradientStore = {
   pushHistory: () => void
   undo: () => void
   redo: () => void
+  // Puts back a state read earlier, `past` and `future` included, as if the
+  // edits made since then had never happened
+  rollBack: (before: Partial<GradientStore>) => void
 
   // Presets and randomizer history
   saveCurrentPreset: (name: string) => void
@@ -479,6 +482,7 @@ type StoreActions = Pick<
   | "pushHistory"
   | "undo"
   | "redo"
+  | "rollBack"
   | "saveCurrentPreset"
   | "exportLibrary"
   | "importLibrary"
@@ -908,6 +912,13 @@ export const useGradientStore = create<GradientStore>()(
           past: [...state.past, current],
           future: remainingFuture,
         })
+      },
+
+      rollBack: (before) => {
+        // The snapshot of the last edit is gone with the history, so the next
+        // edit of that same control has to take its own
+        lastHistoryKey = null
+        set(before)
       },
 
       // ─── Full presets and randomizer history ─────────────────────────────

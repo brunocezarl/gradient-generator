@@ -162,6 +162,28 @@ test("previewing a custom preset gives everything back", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled()
 })
 
+test("an edit right after a preview can be undone", async ({ page }) => {
+  // A stopped clock: the edit always falls in the window that merges quick edits
+  await page.addInitScript(() => {
+    const start = Date.now()
+    Date.now = () => start
+  })
+  await openEditor(page, stack)
+  await openSection(page, "Presets")
+  await page.getByRole("button", { name: "Animation Presets" }).click()
+  await page.getByRole("tab", { name: "Custom" }).click()
+  await page.getByRole("button", { name: "Preview (5s)" }).click()
+  await page.getByRole("button", { name: "Stop preview" }).click()
+  await page.keyboard.press("Escape")
+
+  // The last value the preview sets, and so the control its history ended on
+  await openSection(page, "Shape")
+  await page.getByRole("slider", { name: "Threshold maximum" }).press("End")
+  await expect.poll(async () => (await layers(page))[0].thresholdMax).not.toBe(0.7)
+  await page.getByRole("button", { name: "Undo", exact: true }).click()
+  await expect.poll(async () => (await layers(page))[0].thresholdMax).toBe(0.7)
+})
+
 test("a preset picked during a preview stays", async ({ page }) => {
   await openEditor(page, stack)
   await openSection(page, "Presets")

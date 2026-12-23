@@ -54,7 +54,7 @@ export function AnimationPresetsSelector() {
   const restoreBeforePreview = () => {
     if (previewTimerRef.current) clearTimeout(previewTimerRef.current)
     previewTimerRef.current = null
-    if (beforePreviewRef.current) useGradientStore.setState(beforePreviewRef.current)
+    if (beforePreviewRef.current) useGradientStore.getState().rollBack(beforePreviewRef.current)
     beforePreviewRef.current = null
   }
 
