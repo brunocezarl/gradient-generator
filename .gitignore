@@ -12,6 +12,8 @@
 
 # test coverage
 /coverage
+/test-results
+/playwright-report
 
 # debug
 npm-debug.log*

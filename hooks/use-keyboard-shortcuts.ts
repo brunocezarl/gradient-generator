@@ -18,6 +18,11 @@ const INPUT_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"])
 const SPACE_ACTIVATED =
   'button, a[href], summary, [role="button"], [role="switch"], [role="slider"], [role="combobox"], [role="tab"], [role="checkbox"], [role="option"], [role="menuitem"]'
 
+// Lists and their triggers use typed letters to jump to an option, so single-key
+// shortcuts stay out of the way there. Ctrl/Cmd combinations still work: focus
+// returns to the trigger after a choice, which is exactly when undo is wanted.
+const TYPEAHEAD = '[role="combobox"], [role="listbox"], [role="menu"]'
+
 export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -41,6 +46,8 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
       }
 
       if (ctrl) return // Leave every other Ctrl/Cmd combination to the browser
+
+      if (target.closest?.(TYPEAHEAD)) return
 
       switch (e.key) {
         case " ":

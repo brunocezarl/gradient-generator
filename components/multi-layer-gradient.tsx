@@ -75,12 +75,32 @@ function LayeredComposition({
   )
 
   // One scene per layer, fed through a portal — so each layer stays the same
-  // shader component the single-layer mode uses
+  // shader component the single-layer mode uses.
+  //
+  // The scene belongs to the layer, not to its position in the list. Handing a
+  // mounted portal a different scene leaves the new one empty, so scenes indexed
+  // by position turned the canvas black whenever a layer was added or hidden,
+  // and ignored reordering.
+  const sceneByLayer = useMemo(() => new Map<string, THREE.Scene>(), [])
   const layerScenes = useMemo(
-    () => visibleLayers.map(() => new THREE.Scene()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleLayers.length]
+    () =>
+      visibleLayers.map((layer) => {
+        const existing = sceneByLayer.get(layer.id)
+        if (existing) return existing
+        const scene = new THREE.Scene()
+        sceneByLayer.set(layer.id, scene)
+        return scene
+      }),
+    [visibleLayers, sceneByLayer]
   )
+
+  // Removed layers let go of their scene; hidden ones keep it
+  useEffect(() => {
+    const ids = new Set(layers.map((layer) => layer.id))
+    for (const id of sceneByLayer.keys()) {
+      if (!ids.has(id)) sceneByLayer.delete(id)
+    }
+  }, [layers, sceneByLayer])
 
   const targets = useMemo(
     () => ({

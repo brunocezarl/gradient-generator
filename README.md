@@ -94,6 +94,8 @@ npm run build      # production build (includes type checking)
 npm run start      # serve the production build
 npm run lint       # noninteractive Next.js ESLint checks (also run in CI)
 npm test           # unit tests (Vitest)
+npm run test:e2e   # builds, then drives the editor in Chromium (Playwright);
+                   # first run: npx playwright install chromium-headless-shell
 ```
 
 ## Structure
@@ -105,6 +107,7 @@ hooks/        # hooks (keyboard shortcuts, fullscreen, device optimizations)
 lib/          # Zustand store, presets, color, capture and sharing
               # (color-stops, oklch, palette-extract, tokens, library)
 lib/shaders/  # single source of the GLSL (gradient + layer compositing)
+e2e/          # browser tests: rendering, layers, shortcuts and shared links
 ```
 
 ## Implementation notes

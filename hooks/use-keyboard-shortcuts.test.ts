@@ -90,6 +90,26 @@ describe("useKeyboardShortcuts", () => {
     expect(handlers.onReset).not.toHaveBeenCalled()
   })
 
+  it.each(["combobox", "listbox", "menu"])("leaves typed letters to a %s", (role) => {
+    renderHook(() => useKeyboardShortcuts(handlers))
+    const list = document.createElement("div")
+    list.setAttribute("role", role)
+    const option = document.createElement("div")
+    list.append(option)
+    document.body.append(list)
+
+    press("s", {}, option)
+    press("r", {}, list)
+    press("f", {}, list)
+    expect(handlers.onSave).not.toHaveBeenCalled()
+    expect(handlers.onReset).not.toHaveBeenCalled()
+    expect(handlers.onFullscreen).not.toHaveBeenCalled()
+
+    // Focus sits on the trigger right after a choice: undo has to work there
+    press("z", { ctrlKey: true }, list)
+    expect(handlers.onUndo).toHaveBeenCalledTimes(1)
+  })
+
   it("ignores keys while focus is in a text field", () => {
     renderHook(() => useKeyboardShortcuts(handlers))
     const input = document.createElement("input")

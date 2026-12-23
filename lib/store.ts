@@ -9,6 +9,7 @@ import {
   createDefaultLayer,
   generateLayerId,
   generateSeed,
+  hasDefaultLook,
 } from "@/lib/layer-utils"
 import { colorBlendSpaces, type ColorBlendSpace } from "@/lib/color"
 import { defaultArtboardId, getArtboard } from "@/lib/artboards"
@@ -115,6 +116,34 @@ function cloneLayers(layers: GradientLayer[]): GradientLayer[] {
     seed: [...layer.seed] as [number, number],
     customStops: layer.customStops ? cloneStops(layer.customStops) : undefined,
   }))
+}
+
+// The part of a gradient that a layer owns, read from the single-layer scene…
+function sceneLook(state: GradientStore) {
+  return {
+    colorScheme: state.colorScheme,
+    isCustomMode: state.isCustomMode,
+    customStops: cloneStops(state.customStops),
+    noiseScale: state.noiseScale,
+    flowIntensity: state.flowIntensity,
+    thresholdMin: state.thresholdMin,
+    thresholdMax: state.thresholdMax,
+    seed: [...state.seed] as [number, number],
+  }
+}
+
+// …and back
+function layerLook(layer: GradientLayer): Partial<GradientStore> {
+  return {
+    colorScheme: layer.colorScheme,
+    isCustomMode: layer.isCustomMode && layer.customStops !== undefined,
+    ...(layer.customStops ? { customStops: cloneStops(layer.customStops) } : {}),
+    noiseScale: layer.noiseScale,
+    flowIntensity: layer.flowIntensity,
+    thresholdMin: layer.thresholdMin,
+    thresholdMax: layer.thresholdMax,
+    seed: [...layer.seed] as [number, number],
+  }
 }
 
 function captureSnapshot(state: GradientStore): StateSnapshot {
@@ -1192,6 +1221,9 @@ export const useGradientStore = create<GradientStore>()(
         if (typeof settings.playbackTime === "number" && Number.isFinite(settings.playbackTime)) {
           validatedSettings.isPlaying = false
         }
+        // A link replaces the whole composition, including one that was never
+        // saved as a preset: undo has to be able to bring it back
+        get().pushHistory()
         set(validatedSettings)
         if (typeof settings.playbackTime === "number" && Number.isFinite(settings.playbackTime)) {
           playback.set(Math.max(0, settings.playbackTime), get().loopDuration)
@@ -1256,9 +1288,30 @@ export const useGradientStore = create<GradientStore>()(
 
       // Layers join the history: removing a layer by accident is exactly the kind
       // of action that needs Ctrl+Z
+      //
+      // While there is a single layer, it and the single-layer scene are the same
+      // gradient: the look follows the switch in both directions, so flipping it
+      // never swaps the image for another one. With two or more layers the stack
+      // is its own composition and is left alone.
       setMultiLayerMode: (value) => {
+        if (value === get().multiLayerMode) return
         get().pushHistory()
-        set({ multiLayerMode: value })
+        set((state) => {
+          const [layer] = state.layers
+          // Earlier versions turned the mode on with a default layer and left the
+          // gradient behind. Until that layer is edited, the scene still holds
+          // the only work there is, and must not be overwritten on the way out.
+          const nothingToBringBack = !value && hasDefaultLook(layer)
+          if (state.layers.length !== 1 || nothingToBringBack) return { multiLayerMode: value }
+          return value
+            ? {
+                multiLayerMode: true,
+                layers: [
+                  { ...layer, ...sceneLook(state), opacity: 1, blendMode: "normal", visible: true },
+                ],
+              }
+            : { multiLayerMode: false, ...layerLook(layer) }
+        })
       },
 
       // Selecting a layer is navigation, not editing — outside the history
@@ -1267,10 +1320,26 @@ export const useGradientStore = create<GradientStore>()(
       addLayer: () => {
         get().pushHistory()
         set((state) => {
-          // Its own seed: a new layer with default parameters draws a different
-          // shape instead of stacking the same image
-          const newLayer = createDefaultLayer(generateLayerId(), generateSeed())
-          return { layers: [...state.layers, newLayer], activeLayerId: newLayer.id }
+          const activeIndex = Math.max(
+            0,
+            state.layers.findIndex((layer) => layer.id === state.activeLayerId)
+          )
+          const [source] = cloneLayers([state.layers[activeIndex]])
+          // Same look with its own seed: a different shape in the same palette,
+          // instead of stacking the same image. It goes right above the active
+          // layer (layers[0] is the topmost) and half transparent: below, an
+          // opaque layer would hide it; opaque, it would hide what is there.
+          const newLayer: GradientLayer = {
+            ...source,
+            id: generateLayerId(),
+            seed: generateSeed(),
+            opacity: 0.5,
+            blendMode: "normal",
+            visible: true,
+          }
+          const layers = [...state.layers]
+          layers.splice(activeIndex, 0, newLayer)
+          return { layers, activeLayerId: newLayer.id }
         })
       },
 

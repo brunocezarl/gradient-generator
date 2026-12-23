@@ -65,6 +65,26 @@ export function createDefaultLayer(
   }
 }
 
+// Noise scales a layer has been born with: 2.0 until the default became 0.6
+const BIRTH_NOISE_SCALES = [0.6, 2.0]
+
+// True for a layer still looking exactly as it was created, in this version or
+// in an earlier one. Opacity, blend mode and visibility are not part of the look.
+export function hasDefaultLook(layer: GradientLayer): boolean {
+  const defaults = createDefaultLayer(layer.id)
+  return (
+    !layer.isCustomMode &&
+    !layer.customStops &&
+    layer.colorScheme === defaults.colorScheme &&
+    BIRTH_NOISE_SCALES.includes(layer.noiseScale) &&
+    layer.flowIntensity === defaults.flowIntensity &&
+    layer.thresholdMin === defaults.thresholdMin &&
+    layer.thresholdMax === defaults.thresholdMax &&
+    layer.seed[0] === defaults.seed[0] &&
+    layer.seed[1] === defaults.seed[1]
+  )
+}
+
 // Generate a unique ID for a new layer
 export function generateLayerId(): string {
   return `layer_${Date.now()}_${Math.floor(Math.random() * 1000)}`
